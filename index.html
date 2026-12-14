@@ -239,8 +239,8 @@ a{color:var(--lime)}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const SUPABASE_URL = "COLE_AQUI_A_URL_DO_PROJETO";
-const SUPABASE_ANON_KEY = "COLE_AQUI_A_CHAVE_ANON_PUBLIC";
+const SUPABASE_URL = "https://ryimqdipvfzfrolidqeh.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_nu6ZGYOq8IJG74cnIMW2SA_MD5f8Mm7";
 const supabaseConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
 const supabase = supabaseConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 const API='https://www.thesportsdb.com/api/v1/json/123';
