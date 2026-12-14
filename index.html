@@ -239,7 +239,10 @@ a{color:var(--lime)}
 <script>
 const API='https://www.thesportsdb.com/api/v1/json/123';
 const $=id=>document.getElementById(id);
+// Recupera o catálogo da API salvo anteriormente neste navegador.
 let allTeams=[];
+try{allTeams=JSON.parse(localStorage.getItem('cachedFootballTeams')||'[]')}catch(e){allTeams=[]}
+if(!Array.isArray(allTeams))allTeams=[];
 let customTeams=[];
 try{customTeams=JSON.parse(localStorage.getItem('customFootballTeams')||'[]')}catch(e){}
 let leagues=[];
@@ -289,7 +292,13 @@ async function api(path){
  if(!r.ok)throw Error(`TheSportsDB respondeu com HTTP ${r.status}.`);
  return r.json()
 }
-function mergeTeams(list){const map=new Map();[...allTeams,...(list||[])].forEach(t=>{if(t?.idTeam)map.set(String(t.idTeam),t)});allTeams=[...map.values()]}
+function mergeTeams(list){
+ const map=new Map();
+ [...allTeams,...(list||[])].forEach(t=>{if(t?.idTeam)map.set(String(t.idTeam),t)});
+ allTeams=[...map.values()];
+ // Mantém uma cópia local para o catálogo não sumir se a API falhar no próximo acesso.
+ try{localStorage.setItem('cachedFootballTeams',JSON.stringify(allTeams))}catch(e){console.warn('Não foi possível salvar o catálogo em cache:',e)}
+}
 function fillCountries(){
  const current=$('country').value;
  const countries=[...new Set([...apiCountries,...customTeams,...allTeams].map(t=>typeof t==='string'?t:t.strCountry).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
@@ -330,7 +339,11 @@ function render(){
 }
 async function loadEverything(){
  $('loadAll').disabled=true;$('progress').style.width='0';
- $('status').textContent='Buscando ligas disponíveis na API...';
+ // Exibe primeiro os dados que já foram carregados em uma visita anterior.
+ fillCountries();render();
+ $('status').textContent=allTeams.length
+  ? `Mostrando ${allTeams.length} clubes salvos. Atualizando catálogo pela API...`
+  : 'Buscando ligas disponíveis na API...';
  try{
   const data=await api('all_leagues.php?s=Soccer');
   leagues=(data.leagues||[]).filter(l=>l.strLeague);
