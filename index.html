@@ -135,7 +135,6 @@ dialog input{background:#0f2a1c;border-color:#1f4731;color:#fff}
 .sdb-item .sportsdb-link{margin-top:8px;padding:6px 9px;font-size:12px}
 
 .team.local{outline:2px solid var(--lime)}
-.team.local .team-id:before{content:"MEU CLUBE · ";color:var(--grass);font-weight:800}
 .empty{grid-column:1/-1;padding:50px 20px;text-align:center;color:var(--muted);background:#fff;border-radius:8px;font:700 22px 'Barlow Condensed',sans-serif;text-transform:uppercase}
 
 footer{background:var(--night);color:#8fb09a;padding:30px 20px;text-align:center;font:13px Barlow,sans-serif;border-top:4px solid var(--lime)}
@@ -229,14 +228,21 @@ a{color:var(--lime)}
 <dialog id="adminDialog">
   <form id="adminForm">
     <h2>Área do administrador</h2>
-    <label for="adminCode">Código de acesso</label>
-    <input id="adminCode" type="password" autocomplete="off" required>
+    <label for="adminEmail">E-mail do administrador</label>
+    <input id="adminEmail" type="email" autocomplete="username" required>
+    <label for="adminPassword">Senha</label>
+    <input id="adminPassword" type="password" autocomplete="current-password" required>
     <p class="admin-msg" id="adminMsg" role="alert"></p>
     <div class="form-actions"><button type="submit">Entrar</button><button class="light" type="button" id="adminCancel">Cancelar</button></div>
   </form>
 </dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL = "COLE_AQUI_A_URL_DO_PROJETO";
+const SUPABASE_ANON_KEY = "COLE_AQUI_A_CHAVE_ANON_PUBLIC";
+const supabaseConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
+const supabase = supabaseConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 const API='https://www.thesportsdb.com/api/v1/json/123';
 const $=id=>document.getElementById(id);
 // Recupera o catálogo da API salvo anteriormente neste navegador.
@@ -244,20 +250,22 @@ let allTeams=[];
 try{allTeams=JSON.parse(localStorage.getItem('cachedFootballTeams')||'[]')}catch(e){allTeams=[]}
 if(!Array.isArray(allTeams))allTeams=[];
 let customTeams=[];
-try{customTeams=JSON.parse(localStorage.getItem('customFootballTeams')||'[]')}catch(e){}
 let leagues=[];
 let apiCountries=[];
 try{apiCountries=JSON.parse(localStorage.getItem('cachedFootballCountries')||'[]')}catch(e){apiCountries=[]}
 if(!Array.isArray(apiCountries))apiCountries=[];
-const ADMIN_HASH='82abcf76bd4eceabc29b85fb7cf90f999c0de5a8673e66a85c6d827a3c664259';
-let isAdmin=false;try{isAdmin=sessionStorage.getItem('clubeAdmin')==='1'}catch(e){}
+let isAdmin=false;
 let hidden=[];try{hidden=JSON.parse(localStorage.getItem('hiddenFootballTeams')||'[]')}catch(e){}
 let teamEdits={};try{teamEdits=JSON.parse(localStorage.getItem('editedFootballTeams')||'{}')}catch(e){}
-function saveCustom(){try{localStorage.setItem('customFootballTeams',JSON.stringify(customTeams))}catch(e){}}
 function saveTeamEdits(){try{localStorage.setItem('editedFootballTeams',JSON.stringify(teamEdits))}catch(e){}}
 function saveHidden(){try{localStorage.setItem('hiddenFootballTeams',JSON.stringify(hidden))}catch(e){}}
-async function sha256(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function updateAdminUI(){$('adminBar').hidden=!isAdmin;$('restoreBtn').hidden=!hidden.length;$('restoreBtn').textContent=`Restaurar removidos (${hidden.length})`}
+async function loadSharedClubs(){
+ if(!supabase){$('status').textContent='Configure a URL e a chave pública do Supabase no início do arquivo para ativar o cadastro compartilhado.';return;}
+ const {data,error}=await supabase.from('clubs').select('*').order('created_at',{ascending:false});
+ if(error)throw error;
+ customTeams=(data||[]).map(row=>({idTeam:`DB-${row.id}`,dbId:row.id,displayId:row.id,strTeam:row.name,strCountry:row.country||'',intFormedYear:row.founded_year||'',strBadge:row.badge_url||'',strTheSportsDBUrl:row.sportsdb_url||''}));
+}
 
 function norm(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()}
 function teamNameExists(name,excludeId=''){
@@ -352,14 +360,15 @@ function render(){
  $('count').textContent=`${filtered.length} ${filtered.length===1?'time':'times'} em campo`;
  $('teams').innerHTML=filtered.length?filtered.map(t=>{
   const badge=t.strBadge||t.strTeamBadge||'';
-  const local=customIds.has(String(t.idTeam));
+  const isShared=Boolean(t.dbId);
   const crest=badge?`<img class="crest" src="${esc(badge)}" alt="Escudo do ${esc(t.strTeam)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='block'">`:'';
-  return `<article class="team${local?' local':''}"><div class="crest-wrap">${t.intFormedYear?`<span class="year">${esc(t.intFormedYear)}</span>`:''}${crest}<span class="no-crest" style="${badge?'display:none':''}">⚽</span></div><div class="body"><h3>${esc(t.strTeam||'Time sem nome')}</h3><div class="chips"><span class="chip">${esc(t.strCountry||'País não informado')}</span></div>${teamProfileUrl(t)?`<a class="sportsdb-link" href="${esc(teamProfileUrl(t))}" target="_blank" rel="noopener noreferrer">↗ Ver pelo TheSportsDB</a>`:''}<div class="team-id">ID: ${esc(String(t.idTeam).startsWith('LOCAL-')?'cadastro local':t.idTeam)}</div>${isAdmin?`<div class="card-actions"><button type="button" class="edit-btn" data-edit="${esc(t.idTeam)}">Editar</button><button type="button" class="remove-btn" data-remove="${esc(t.idTeam)}">Remover</button></div>`:''}</div></article>`;
+  return `<article class="team"><div class="crest-wrap">${t.intFormedYear?`<span class="year">${esc(t.intFormedYear)}</span>`:''}${crest}<span class="no-crest" style="${badge?'display:none':''}">⚽</span></div><div class="body"><h3>${esc(t.strTeam||'Time sem nome')}</h3><div class="chips"><span class="chip">${esc(t.strCountry||'País não informado')}</span></div>${teamProfileUrl(t)?`<a class="sportsdb-link" href="${esc(teamProfileUrl(t))}" target="_blank" rel="noopener noreferrer">↗ Ver pelo TheSportsDB</a>`:''}<div class="team-id">ID: ${esc(t.displayId ?? t.idTeam)}</div>${isAdmin&&isShared?`<div class="card-actions"><button type="button" class="edit-btn" data-edit="${esc(t.dbId)}">Editar</button><button type="button" class="remove-btn" data-remove="${esc(t.dbId)}">Remover</button></div>`:''}</div></article>`;
  }).join(''):'<div class="empty">Bola fora! Nenhum clube encontrado. Tente outra pesquisa.</div>';
  updateBoard();updateAdminUI();
 }
 async function loadEverything(forceRefresh=false){
  $('loadAll').disabled=true;$('progress').style.width='0';
+ try{await loadSharedClubs()}catch(err){console.error('Erro ao carregar clubes compartilhados:',err);$('status').textContent='Não foi possível carregar os clubes compartilhados. Confira a configuração e as políticas do Supabase.'}
  fillCountries();render();
 
  // Evita repetir todas as consultas a cada abertura do site.
@@ -419,88 +428,62 @@ async function loadEverything(forceRefresh=false){
 $('search').addEventListener('input',render);
 $('country').addEventListener('change',render);
 $('loadAll').addEventListener('click',()=>loadEverything(true));
-$('addForm').addEventListener('submit',e=>{
+$('addForm').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(!supabase){$('status').textContent='O cadastro compartilhado ainda não está configurado. Configure o Supabase no início do arquivo.';return;}
  const sportsDbUrl=$('newSportsDB').value.trim();
- if(sportsDbUrl){
-  try{
-   const parsed=new URL(sportsDbUrl);
-   if(parsed.protocol!=='https:'||(parsed.hostname!=='thesportsdb.com'&&parsed.hostname!=='www.thesportsdb.com')){
-    $('status').textContent='Informe um link HTTPS válido do site TheSportsDB.';
-    $('newSportsDB').focus();
-    return;
-   }
-  }catch(err){
-   $('status').textContent='O link do TheSportsDB não parece ser válido.';
-   $('newSportsDB').focus();
-   return;
-  }
- }
+ if(sportsDbUrl){try{const parsed=new URL(sportsDbUrl);if(parsed.protocol!=='https:'||(parsed.hostname!=='thesportsdb.com'&&parsed.hostname!=='www.thesportsdb.com'))throw Error();}catch(err){$('status').textContent='Informe um link HTTPS válido do site TheSportsDB.';$('newSportsDB').focus();return;}}
  const teamName=$('newName').value.trim();
- if(teamNameExists(teamName)){
-  $('status').textContent='Já existe um clube com esse nome no catálogo. Escolha outro nome.';
-  $('newName').focus();
-  return;
- }
- const team={idTeam:'LOCAL-'+Date.now(),strTeam:teamName,strCountry:$('newCountry').value.trim(),intFormedYear:$('newYear').value,strBadge:$('newBadge').value.trim(),strTheSportsDBUrl:sportsDbUrl};
- customTeams.unshift(team);
- try{localStorage.setItem('customFootballTeams',JSON.stringify(customTeams))}catch(err){}
- e.target.reset();render();$('status').textContent='Clube escalado com sucesso neste navegador.';
+ if(teamNameExists(teamName)){$('status').textContent='Já existe um clube com esse nome no catálogo. Escolha outro nome.';$('newName').focus();return;}
+ const year=$('newYear').value.trim();
+ const record={name:teamName,country:$('newCountry').value.trim(),founded_year:year?Number(year):null,badge_url:$('newBadge').value.trim()||null,sportsdb_url:sportsDbUrl||null};
+ $('status').textContent='Salvando clube no banco de dados compartilhado...';
+ const {data,error}=await supabase.from('clubs').insert(record).select().single();
+ if(error){console.error(error);$('status').textContent=error.code==='23505'?'Já existe um clube com esse nome.':'Não foi possível salvar. Confira a conexão e as políticas do Supabase.';return;}
+ customTeams.unshift({idTeam:`DB-${data.id}`,dbId:data.id,displayId:data.id,strTeam:data.name,strCountry:data.country||'',intFormedYear:data.founded_year||'',strBadge:data.badge_url||'',strTheSportsDBUrl:data.sportsdb_url||''});
+ e.target.reset();fillCountries();render();$('status').textContent=`${teamName} cadastrado com sucesso! ID: ${data.id}. Agora aparece para todos os visitantes.`;
 });
 $('secretE').addEventListener('click',()=>{
  if(isAdmin)return;
- $('adminMsg').textContent='';$('adminCode').value='';$('adminDialog').showModal();$('adminCode').focus();
+ if(!supabase){$('adminMsg').textContent='Configure o Supabase antes de entrar.';$('adminDialog').showModal();return;}
+ $('adminMsg').textContent='';$('adminEmail').value='';$('adminPassword').value='';$('adminDialog').showModal();$('adminEmail').focus();
 });
-$('logoutBtn').addEventListener('click',()=>{isAdmin=false;try{sessionStorage.removeItem('clubeAdmin')}catch(e){}render();$('status').textContent='Você saiu do modo administrador.'});
+$('logoutBtn').addEventListener('click',async()=>{if(supabase)await supabase.auth.signOut();isAdmin=false;render();$('status').textContent='Você saiu da área administrativa.'});
 $('adminCancel').addEventListener('click',()=>$('adminDialog').close());
 $('adminForm').addEventListener('submit',async e=>{
- e.preventDefault();
- try{
-  if(await sha256($('adminCode').value)===ADMIN_HASH){isAdmin=true;try{sessionStorage.setItem('clubeAdmin','1')}catch(err){}$('adminDialog').close();render();$('status').textContent='Modo administrador ativado.'}
-  else{$('adminMsg').textContent='Código incorreto. Tente novamente.';$('adminCode').select()}
- }catch(err){$('adminMsg').textContent='Não foi possível validar o código neste navegador.';console.error(err)}
+ e.preventDefault();if(!supabase){$('adminMsg').textContent='Configure o Supabase antes de entrar.';return;}
+ const {error}=await supabase.auth.signInWithPassword({email:$('adminEmail').value.trim(),password:$('adminPassword').value});
+ if(error){$('adminMsg').textContent='E-mail ou senha inválidos.';return;}
+ isAdmin=true;$('adminDialog').close();render();$('status').textContent='Administrador autenticado pelo Supabase.';
 });
+if(supabase){supabase.auth.getSession().then(({data})=>{isAdmin=Boolean(data.session);render()});supabase.auth.onAuthStateChange((_event,session)=>{isAdmin=Boolean(session);render()});}
 $('editCancel').addEventListener('click',()=>$('editDialog').close());
-$('editForm').addEventListener('submit',e=>{
- e.preventDefault();if(!isAdmin)return;
- const id=String($('editId').value), current=[...customTeams,...allTeams].find(x=>String(x.idTeam)===id);
- if(!current)return;
- const sportsDbUrl=$('editSportsDB').value.trim();
- if(sportsDbUrl){
-  try{const parsed=new URL(sportsDbUrl);if(parsed.protocol!=='https:'||(parsed.hostname!=='thesportsdb.com'&&parsed.hostname!=='www.thesportsdb.com'))throw Error();}
-  catch(err){$('editMsg').textContent='Informe um link HTTPS válido do TheSportsDB.';return;}
- }
+$('editForm').addEventListener('submit',async e=>{
+ e.preventDefault();if(!isAdmin||!supabase)return;
+ const id=Number($('editId').value), sportsDbUrl=$('editSportsDB').value.trim();
+ if(sportsDbUrl){try{const parsed=new URL(sportsDbUrl);if(parsed.protocol!=='https:'||(parsed.hostname!=='thesportsdb.com'&&parsed.hostname!=='www.thesportsdb.com'))throw Error();}catch(err){$('editMsg').textContent='Informe um link HTTPS válido do TheSportsDB.';return;}}
  const editedName=$('editName').value.trim();
- if(teamNameExists(editedName,id)){
-  $('editMsg').textContent='Já existe outro clube com esse nome no catálogo. Escolha outro nome.';
-  $('editName').focus();
-  return;
- }
- const changes={strTeam:editedName,strCountry:$('editCountry').value.trim(),intFormedYear:$('editYear').value.trim(),strBadge:$('editBadge').value.trim(),strTheSportsDBUrl:sportsDbUrl};
- const localIndex=customTeams.findIndex(x=>String(x.idTeam)===id);
- if(localIndex>=0){customTeams[localIndex]={...customTeams[localIndex],...changes};saveCustom();}
- else{teamEdits[id]=changes;saveTeamEdits();}
- $('editDialog').close();fillCountries();render();$('status').textContent='Clube atualizado com sucesso.';
+ if(teamNameExists(editedName,`DB-${id}`)){$('editMsg').textContent='Já existe outro clube com esse nome.';return;}
+ const changes={name:editedName,country:$('editCountry').value.trim(),founded_year:$('editYear').value?Number($('editYear').value):null,badge_url:$('editBadge').value.trim()||null,sportsdb_url:sportsDbUrl||null};
+ const {error}=await supabase.from('clubs').update(changes).eq('id',id);
+ if(error){$('editMsg').textContent='Não foi possível atualizar. Verifique a permissão de administrador.';return;}
+ $('editDialog').close();await loadSharedClubs();fillCountries();render();$('status').textContent='Clube atualizado no banco compartilhado.';
 });
-$('teams').addEventListener('click',e=>{
- if(!isAdmin)return;
+$('teams').addEventListener('click',async e=>{
+ if(!isAdmin||!supabase)return;
  const editButton=e.target.closest('[data-edit]');
  if(editButton){
-  const id=String(editButton.dataset.edit), t=[...customTeams,...allTeams].find(x=>String(x.idTeam)===id);
-  if(!t)return;
-  const data={...t,...(teamEdits[id]||{})};
-  $('editId').value=id;$('editName').value=data.strTeam||'';$('editCountry').value=data.strCountry||'';$('editYear').value=data.intFormedYear||'';$('editBadge').value=data.strBadge||data.strTeamBadge||'';$('editSportsDB').value=data.strTheSportsDBUrl||'';$('editMsg').textContent='';$('editDialog').showModal();return;
+  const id=Number(editButton.dataset.edit),t=customTeams.find(x=>Number(x.dbId)===id);if(!t)return;
+  $('editId').value=id;$('editName').value=t.strTeam||'';$('editCountry').value=t.strCountry||'';$('editYear').value=t.intFormedYear||'';$('editBadge').value=t.strBadge||'';$('editSportsDB').value=t.strTheSportsDBUrl||'';$('editMsg').textContent='';$('editDialog').showModal();return;
  }
  const b=e.target.closest('[data-remove]');if(!b)return;
- const id=String(b.dataset.remove);
- const t=[...customTeams,...allTeams].find(x=>String(x.idTeam)===id);
- if(!confirm(`Remover ${t?t.strTeam:'este clube'} do catálogo?`))return;
- customTeams=customTeams.filter(x=>String(x.idTeam)!==id);saveCustom();
- if(allTeams.some(x=>String(x.idTeam)===id)&&!hidden.includes(id)){hidden.push(id);saveHidden()}
- fillCountries();render();renderImport();
- $('status').textContent=`${t?t.strTeam:'Clube'} removido do catálogo.`;
+ const id=Number(b.dataset.remove),t=customTeams.find(x=>Number(x.dbId)===id);if(!t)return;
+ if(!confirm(`Remover ${t.strTeam} do catálogo para todos os visitantes?`))return;
+ const {error}=await supabase.from('clubs').delete().eq('id',id);
+ if(error){$('status').textContent='Não foi possível remover. Verifique a permissão de administrador.';return;}
+ await loadSharedClubs();fillCountries();render();$('status').textContent=`${t.strTeam} removido do catálogo compartilhado.`;
 });
-$('restoreBtn').addEventListener('click',()=>{hidden=[];saveHidden();fillCountries();render();$('status').textContent='Clubes removidos foram restaurados.'});
+$('restoreBtn').addEventListener('click',()=>{hidden=[];saveHidden();fillCountries();render();$('status').textContent='Clubes ocultados localmente foram restaurados.'});
 
 render();
 loadEverything(false);
