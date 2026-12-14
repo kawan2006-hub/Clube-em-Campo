@@ -247,6 +247,8 @@ let customTeams=[];
 try{customTeams=JSON.parse(localStorage.getItem('customFootballTeams')||'[]')}catch(e){}
 let leagues=[];
 let apiCountries=[];
+try{apiCountries=JSON.parse(localStorage.getItem('cachedFootballCountries')||'[]')}catch(e){apiCountries=[]}
+if(!Array.isArray(apiCountries))apiCountries=[];
 const ADMIN_HASH='82abcf76bd4eceabc29b85fb7cf90f999c0de5a8673e66a85c6d827a3c664259';
 let isAdmin=false;try{isAdmin=sessionStorage.getItem('clubeAdmin')==='1'}catch(e){}
 let hidden=[];try{hidden=JSON.parse(localStorage.getItem('hiddenFootballTeams')||'[]')}catch(e){}
@@ -283,11 +285,26 @@ function teamProfileUrl(team){
  return `https://www.thesportsdb.com/search.php?s=${encodeURIComponent(name)}`;
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+// Controla a frequência das consultas para evitar bloqueio por excesso de requisições.
+let lastApiCallAt=0;
+let apiCooldownUntil=0;
+const API_MIN_INTERVAL=2200;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function api(path){
+ const now=Date.now();
+ if(now<apiCooldownUntil)throw Error('API em pausa após limite de requisições. Aguarde um minuto antes de tentar novamente.');
+ const wait=Math.max(0,API_MIN_INTERVAL-(now-lastApiCallAt));
+ if(wait)await sleep(wait);
+ if(Date.now()<apiCooldownUntil)throw Error('API em pausa após limite de requisições. Aguarde um minuto antes de tentar novamente.');
+ lastApiCallAt=Date.now();
  const url=`${API}/${path}`;
  let r;
- try{r=await fetch(url)}catch(e){throw Error('Falha de rede/CORS ao acessar o TheSportsDB. Verifique a conexão ou tente novamente em alguns minutos.')}
- if(r.status===429)throw Error('Limite gratuito do TheSportsDB atingido (30 requisições por minuto). Aguarde cerca de 1 minuto e tente novamente.');
+ try{r=await fetch(url)}catch(e){throw Error('Falha de rede ao acessar o TheSportsDB. O navegador pode exibir CORS quando o servidor recusa a solicitação.')}
+ if(r.status===429){
+  apiCooldownUntil=Date.now()+60000;
+  const err=Error('TheSportsDB recusou muitas consultas (HTTP 429). As consultas foram pausadas por 60 segundos para evitar novo bloqueio.');
+  err.rateLimited=true;throw err;
+ }
  if(r.status===403)throw Error('Acesso negado pelo TheSportsDB (403). Confira a chave da API ou aguarde se houve muitas consultas.');
  if(!r.ok)throw Error(`TheSportsDB respondeu com HTTP ${r.status}.`);
  return r.json()
@@ -297,7 +314,10 @@ function mergeTeams(list){
  [...allTeams,...(list||[])].forEach(t=>{if(t?.idTeam)map.set(String(t.idTeam),t)});
  allTeams=[...map.values()];
  // Mantém uma cópia local para o catálogo não sumir se a API falhar no próximo acesso.
- try{localStorage.setItem('cachedFootballTeams',JSON.stringify(allTeams))}catch(e){console.warn('Não foi possível salvar o catálogo em cache:',e)}
+ try{
+   localStorage.setItem('cachedFootballTeams',JSON.stringify(allTeams));
+   localStorage.setItem('cachedFootballTeamsAt',String(Date.now()));
+  }catch(e){console.warn('Não foi possível salvar o catálogo em cache:',e)}
 }
 function fillCountries(){
  const current=$('country').value;
@@ -309,6 +329,7 @@ async function loadCountries(){
  try{
   const data=await api('all_countries.php');
   apiCountries=(data.countries||[]).map(c=>c.strCountry).filter(Boolean);
+  try{localStorage.setItem('cachedFootballCountries',JSON.stringify(apiCountries))}catch(e){}
   fillCountries();
  }catch(e){
   console.warn('Não foi possível carregar a lista de países:',e);
@@ -337,20 +358,28 @@ function render(){
  }).join(''):'<div class="empty">Bola fora! Nenhum clube encontrado. Tente outra pesquisa.</div>';
  updateBoard();updateAdminUI();
 }
-async function loadEverything(){
+async function loadEverything(forceRefresh=false){
  $('loadAll').disabled=true;$('progress').style.width='0';
- // Exibe primeiro os dados que já foram carregados em uma visita anterior.
  fillCountries();render();
+
+ // Evita repetir todas as consultas a cada abertura do site.
+ const cacheAt=Number(localStorage.getItem('cachedFootballTeamsAt')||0);
+ const cacheIsFresh=allTeams.length>0 && cacheAt>0 && (Date.now()-cacheAt)<6*60*60*1000;
+ if(!forceRefresh && cacheIsFresh){
+  $('status').textContent=`Catálogo carregado do cache: ${allTeams.length} clubes. Use “Atualizar catálogo” para buscar novidades.`;
+  $('loadAll').disabled=false;
+  return;
+ }
+
  $('status').textContent=allTeams.length
-  ? `Mostrando ${allTeams.length} clubes salvos. Atualizando catálogo pela API...`
-  : 'Buscando ligas disponíveis na API...';
+  ? `Mostrando ${allTeams.length} clubes salvos. Atualizando catálogo com consultas controladas...`
+  : 'Carregando países e clubes. As consultas serão feitas em sequência para evitar bloqueios...';
+
  try{
+  if(!apiCountries.length)await loadCountries();
   const data=await api('all_leagues.php?s=Soccer');
   leagues=(data.leagues||[]).filter(l=>l.strLeague);
-  let cursor=0,done=0,failed=0;
 
-  // Busca direta de todos os clubes brasileiros que a API disponibiliza.
-  // O endpoint aceita país e esporte, sem depender do nome de cada liga.
   try{
    $('status').textContent='Buscando clubes do Brasil...';
    const brazilData=await api('search_all_teams.php?s=Soccer&c=Brazil');
@@ -358,19 +387,38 @@ async function loadEverything(){
    fillCountries();render();
   }catch(brazilError){
    console.warn('Não foi possível carregar os clubes brasileiros:',brazilError);
+   if(brazilError.rateLimited)throw brazilError;
   }
 
-  $('status').textContent=`${leagues.length} ligas encontradas. Buscando clubes...`;
-  async function worker(){while(cursor<leagues.length){const league=leagues[cursor++];try{const result=await api(`search_all_teams.php?l=${encodeURIComponent(league.strLeague)}`);if(result.teams)mergeTeams(result.teams)}catch(e){failed++}done++;$('progress').style.width=(done/leagues.length*100)+'%';if(done%5===0||done===leagues.length){fillCountries();render();$('status').textContent=`Consultando ligas: ${done}/${leagues.length} · ${allTeams.length} clubes encontrados`;}}}
-  await Promise.all(Array.from({length:1},worker));
+  let done=0,failed=0;
+  for(const league of leagues){
+   try{
+    const result=await api(`search_all_teams.php?l=${encodeURIComponent(league.strLeague)}`);
+    if(result.teams)mergeTeams(result.teams);
+   }catch(e){
+    failed++;
+    console.warn(`Não foi possível carregar a liga ${league.strLeague}:`,e);
+    if(e.rateLimited)break;
+   }
+   done++;
+   $('progress').style.width=(done/Math.max(leagues.length,1)*100)+'%';
+   fillCountries();render();
+   $('status').textContent=`Consultando ligas: ${done}/${leagues.length} · ${allTeams.length} clubes encontrados`;
+  }
   fillCountries();render();
-  $('status').textContent=`Apito final: ${allTeams.length} clubes encontrados, incluindo a busca específica por clubes do Brasil, em ${done-failed} ligas.${failed?` ${failed} ligas não responderam.`:''}`;
- }catch(e){$('status').textContent='Não foi possível acessar a API. Verifique sua conexão e tente novamente.';console.error(e)}
- finally{$('loadAll').disabled=false}
+  const paused=Date.now()<apiCooldownUntil;
+  $('status').textContent=`${allTeams.length} clubes disponíveis. ${done-failed} ligas consultadas com sucesso.${failed?` ${failed} consultas falharam.`:''}${paused?' A API aplicou um limite temporário; os dados já carregados foram preservados.':''}`;
+ }catch(e){
+  console.error('Falha ao atualizar catálogo:',e);
+  fillCountries();render();
+  $('status').textContent=allTeams.length
+   ? `A API está temporariamente indisponível. Mantendo os ${allTeams.length} clubes salvos no navegador. ${e.message}`
+   : `Não foi possível carregar os clubes. ${e.message}`;
+ }finally{$('loadAll').disabled=false}
 }
 $('search').addEventListener('input',render);
 $('country').addEventListener('change',render);
-$('loadAll').addEventListener('click',loadEverything);
+$('loadAll').addEventListener('click',()=>loadEverything(true));
 $('addForm').addEventListener('submit',e=>{
  e.preventDefault();
  const sportsDbUrl=$('newSportsDB').value.trim();
@@ -455,8 +503,7 @@ $('teams').addEventListener('click',e=>{
 $('restoreBtn').addEventListener('click',()=>{hidden=[];saveHidden();fillCountries();render();$('status').textContent='Clubes removidos foram restaurados.'});
 
 render();
-loadCountries();
-loadEverything();
+loadEverything(false);
 </script>
 </body>
 </html>
