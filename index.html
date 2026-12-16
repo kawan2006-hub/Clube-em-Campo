@@ -239,6 +239,7 @@ a{color:var(--lime)}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js" onerror="window.__supabaseLoadError=true"></script>
 <script>
+(()=>{
 const SUPABASE_URL = "https://ryimqdipvfzfrolidqeh.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_nu6ZGYOq8IJG74cnIMW2SA_MD5f8Mm7";
 const supabaseConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
@@ -499,6 +500,8 @@ if(supabaseConfigured && !supabaseLibraryReady){
 }else{
   loadEverything(false);
 }
+
+})();
 </script>
 </body>
 </html>
