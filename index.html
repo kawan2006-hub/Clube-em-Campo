@@ -237,12 +237,17 @@ a{color:var(--lime)}
   </form>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js" onerror="window.__supabaseLoadError=true"></script>
 <script>
 const SUPABASE_URL = "https://ryimqdipvfzfrolidqeh.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_nu6ZGYOq8IJG74cnIMW2SA_MD5f8Mm7";
 const supabaseConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
-const supabase = supabaseConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+// A biblioteca é carregada pelo script UMD acima. Se a CDN falhar, o site mostra
+// uma mensagem clara em vez de parar silenciosamente na tela "Preparando lista".
+const supabaseLibraryReady = Boolean(window.supabase && typeof window.supabase.createClient === 'function');
+const supabase = supabaseConfigured && supabaseLibraryReady
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 const API='https://www.thesportsdb.com/api/v1/json/123';
 const $=id=>document.getElementById(id);
 // Recupera o catálogo da API salvo anteriormente neste navegador.
@@ -368,7 +373,7 @@ function render(){
 }
 async function loadEverything(forceRefresh=false){
  $('loadAll').disabled=true;$('progress').style.width='0';
- try{await loadSharedClubs()}catch(err){console.error('Erro ao carregar clubes compartilhados:',err);$('status').textContent='Não foi possível carregar os clubes compartilhados. Confira a configuração e as políticas do Supabase.'}
+ try{await loadSharedClubs()}catch(err){console.error('Erro ao carregar clubes compartilhados:',err);$('status').textContent=`Erro ao carregar clubes do Supabase: ${err.message||err.code||'erro desconhecido'}. Confira a chave, a tabela public.clubs e a política SELECT.`}
  fillCountries();render();
 
  // Evita repetir todas as consultas a cada abertura do site.
@@ -439,7 +444,7 @@ $('addForm').addEventListener('submit',async e=>{
  const record={name:teamName,country:$('newCountry').value.trim(),founded_year:year?Number(year):null,badge_url:$('newBadge').value.trim()||null,sportsdb_url:sportsDbUrl||null};
  $('status').textContent='Salvando clube no banco de dados compartilhado...';
  const {data,error}=await supabase.from('clubs').insert(record).select().single();
- if(error){console.error(error);$('status').textContent=error.code==='23505'?'Já existe um clube com esse nome.':'Não foi possível salvar. Confira a conexão e as políticas do Supabase.';return;}
+ if(error){console.error(error);$('status').textContent=error.code==='23505'?'Já existe um clube com esse nome.':`Falha ao salvar no Supabase: ${error.message||error.code||'erro desconhecido'}. Confira a política INSERT.`;return;}
  customTeams.unshift({idTeam:`DB-${data.id}`,dbId:data.id,displayId:data.id,strTeam:data.name,strCountry:data.country||'',intFormedYear:data.founded_year||'',strBadge:data.badge_url||'',strTheSportsDBUrl:data.sportsdb_url||''});
  e.target.reset();fillCountries();render();$('status').textContent=`${teamName} cadastrado com sucesso! ID: ${data.id}. Agora aparece para todos os visitantes.`;
 });
@@ -486,7 +491,14 @@ $('teams').addEventListener('click',async e=>{
 $('restoreBtn').addEventListener('click',()=>{hidden=[];saveHidden();fillCountries();render();$('status').textContent='Clubes ocultados localmente foram restaurados.'});
 
 render();
-loadEverything(false);
+if(supabaseConfigured && !supabaseLibraryReady){
+  $('status').textContent='Não foi possível carregar a biblioteca de conexão do Supabase. Atualize a página (Ctrl + F5) ou verifique se a rede está bloqueando cdn.jsdelivr.net.';
+  console.error('Supabase JS não carregou. window.supabase indisponível.', {cdnError:Boolean(window.__supabaseLoadError)});
+}else if(!supabaseConfigured){
+  $('status').textContent='A conexão com o banco ainda não foi configurada neste arquivo.';
+}else{
+  loadEverything(false);
+}
 </script>
 </body>
 </html>
